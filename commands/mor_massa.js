@@ -18,28 +18,43 @@ module.exports = {
         const guild = interaction.guild;
         const emoji = config.emoji;
 
-        // Regex global para pegar cada <@menção> e o texto que vem depois dela até a próxima menção
-        const regex = /<@!?(\d+)>\s*([^<]*)/g;
-        let match;
+        // Regex global para pegar <@ID> OU @Nome, e o texto que vem depois até o próximo @ ou <
+        const regex = /(?:<@!?(\d+)>|@([^\s<@]+))\s*([^<@]*)/g;
         
         const confirmationChannel = guild.channels.cache.get(config.confirmationChannelId);
         let successCount = 0;
         let failCount = 0;
-        let erros = [];
+        let listaErros = [];
 
         const matches = [...listaInput.matchAll(regex)];
 
         if (matches.length === 0) {
-            return interaction.editReply('❌ Nenhuma menção válida encontrada na lista.');
+            return interaction.editReply('❌ Nenhuma menção válida encontrada na lista. Certifique-se de usar `@Usuário Tipo`.');
         }
 
         for (const match of matches) {
             const userId = match[1];
-            // Limpar o tipo para não repetir o emoji se ele já estiver no texto colado
-            let morType = match[2].trim().replace(new RegExp(emoji, 'g'), '').trim() || "N/A";
+            const userName = match[2];
+            // O tipo/role é o terceiro grupo, limpando espaços e o emoji se já existir
+            let morType = match[3].trim().replace(new RegExp(emoji, 'g'), '').trim() || "N/A";
 
             try {
-                const member = await guild.members.fetch(userId);
+                let member;
+
+                if (userId) {
+                    // Se temos o ID (formato <@123>), busca direta
+                    member = await guild.members.fetch(userId).catch(() => null);
+                } else if (userName) {
+                    // Se temos apenas o nome (formato @Nome), busca por query
+                    const members = await guild.members.fetch({ query: userName, limit: 1 });
+                    member = members.first();
+                }
+
+                if (!member) {
+                    failCount++;
+                    listaErros.push(`Não encontrado: ${userId || userName}`);
+                    continue;
+                }
                 
                 // Atualizar Apelido
                 const currentName = member.nickname || member.user.username;
@@ -54,7 +69,7 @@ module.exports = {
 
                 await member.setNickname(newNickname);
                 
-                // Enviar confirmação no canal de logs (Uma por usuário para ficar organizado)
+                // Enviar confirmação no canal de logs
                 if (confirmationChannel) {
                     await confirmationChannel.send(`${member.user} ${emoji} ${morType}`);
                 }
@@ -62,10 +77,16 @@ module.exports = {
                 successCount++;
             } catch (error) {
                 failCount++;
-                console.error(`Erro no usuário ${userId}:`, error.message);
+                console.error(`Erro no usuário ${userId || userName}:`, error.message);
+                listaErros.push(`${userId || userName}: ${error.message}`);
             }
         }
 
-        await interaction.editReply(`✅ Processamento concluído!\n- Sucesso: **${successCount}**\n- Erro: **${failCount}**`);
+        let replyMsg = `✅ Processamento concluído!\n- Sucesso: **${successCount}**\n- Erro: **${failCount}**`;
+        if (listaErros.length > 0) {
+            replyMsg += `\n\n**Detalhes dos erros:**\n${listaErros.map(e => `• ${e}`).join('\n')}`;
+        }
+
+        await interaction.editReply(replyMsg);
     },
 };
